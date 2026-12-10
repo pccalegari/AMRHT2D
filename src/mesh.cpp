@@ -2,6 +2,11 @@
 #include <cassert>
 #include "mesh.h"
 #include <vector>
+//#include "test_functions.h"
+
+#include <petscksp.h>
+#include <petscdm.h>
+#include <petscdmda.h>
 
 mesh::mesh(){
   l = NULL;
@@ -42,6 +47,18 @@ mesh::mesh(dominio * D, int n_levels, int nx, int ny){
       c = new cell(x, y, 0);
       this->insert(c);
     }
+}
+
+int mesh::get_mesh_nxb(){
+  return nxb;
+}
+
+int mesh::get_mesh_nyb(){
+  return nyb;
+}
+
+int mesh::get_mesh_number_of_levels() {
+  return number_of_levels;
 }
 
 void mesh::insert(cell * c){
@@ -136,7 +153,7 @@ void mesh::create_unstructured_mesh(double (* f) (double x, double y, double t),
   int * cellsizes = (int *) malloc (sizeof(int) * ncells);
   int * cellcnt = (int *) malloc (sizeof(int) * ncells); // I still confuse about the mean of this variable
   double * cellmiddles = (double *) malloc (sizeof(double) * ncells);
-  //double * rhs = (double *) malloc (sizeof(double) * ncells);
+  int * cell_id = (int *) malloc (sizeof(int) * ncells);
   /****************************************************************************/
   
   double_hash_table * internal_HT = new double_hash_table(4 * H->get_number_cell());
@@ -178,6 +195,7 @@ void mesh::create_unstructured_mesh(double (* f) (double x, double y, double t),
       cellsizes[nzones] = 4;
       cellcnt[nzones] = 1;
       cellmiddles[nzones] = (*f)(cmiddle->get_double_cell_x(), cmiddle->get_double_cell_y(), tempo);
+      cell_id[nzones] = (*it)->get_cell_index();
       //rhs[nzones] = (*df)(cmiddle->get_double_cell_x(), cmiddle->get_double_cell_y());
       delete cmiddle;
       nzones++;
@@ -735,7 +753,7 @@ list <cell *> * mesh::neighbours (cell * c) {
 }
 
 list <cell *> * mesh::neighbours_direction (cell * c, int dir) {
-  // Dir: 0, Right; 1, Down; 2, Left; 3, Up
+  // Dir -  Right: 0, Down: 1, Left: 2, Up: 3
   list <cell *> * nb = new list <cell*>;
   //nb->insert(nb->begin(), c);
   if (dir == 0 ){
@@ -771,6 +789,167 @@ void mesh::insert_neighbour(cell * c, list <cell *> * nb){
   }
   if(ct == nb->size())
     nb->insert(nb->end(), c);
+}
+
+void mesh::neighbour_dir_wp(Mat A, Vec rhs, cell * ppc, int dir){
+  list <cell *> *lv = nullptr, *lvg = nullptr;
+  PetscReal aux, ap, ae, aw, as, an, auxv, auxp;
+  PetscInt iglobal, i, j, ip, jp, lvgsize, idv, lvb, nxb, nyb, level;
+  cell * ghost, * caux;
+  double xb, yb, xe, ye;
+  double dx, dy, xd, yd, dx2, dy2, xp, yp, dxv, dyv;
+
+  nxb = get_mesh_nxb();
+  nyb = get_mesh_nyb();
+  level = ppc->get_cell_level();
+  iglobal = ppc->get_cell_index();
+  i = ppc->get_cell_x();
+  j = ppc->get_cell_y();
+  xb = get_dominio()->get_xbegin();
+  yb = get_dominio()->get_ybegin();
+  xe = get_dominio()->get_xend();
+  ye = get_dominio()->get_yend();
+  dx = fabs(xe - xb) / (nxb * pow(2, level));
+  dy = fabs(ye - yb) / (nyb * pow(2, level));
+  dx2 = dx*dx;
+  dy2 = dy*dy;
+  xd = xb + ((i + 0.5) * dx);
+  yd = yb + ((j + 0.5) * dy);
+  ae = c_alpha(xd + dx/2.0, yd)/dx2;
+  aw = c_alpha(xd - dx/2.0, yd)/dx2;
+  an = c_alpha(xd, yd + dy/2.0)/dy2;
+  as = c_alpha(xd, yd - dy/2.0)/dy2;
+  //Right dir = 0
+  lv = neighbours_direction(ppc, dir);
+  //cout << lv->size() << "\n";
+  if(lv->size() != 0){
+    list <cell *>::iterator lvn = lv->begin();
+    lvb = (*lvn)->get_cell_level();
+
+    if(level == lvb){
+      for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
+        idv = (*ite)->get_cell_index();
+        if(dir == 0){
+          auxv = -ae;
+        }
+        else if(dir == 2){
+          auxv = -aw;
+        }
+        else if(dir == 1){
+          auxv = -as;
+        }
+        else if(dir == 3){
+          auxv = -an;
+        }
+        else
+          cout << "Error DF neighbour" << endl;
+
+        MatSetValues(A, 1, &iglobal, 1, &idv, &auxv, ADD_VALUES);
+        //printf("%d: %d ", dir, idv);
+        //printf("\n");
+      }
+    }
+    /*
+    else if(lvb > level){
+      xp = xd + dx;
+      yp = yd;
+      dxv = fabs(xe - xb)/(nxb*pow(2,lvb));
+      dyv = fabs(ye - yb)/(nyb*pow(2,lvb));
+      ip = floor((xp - xb)/dxv);
+      jp = floor((yp - yb)/dyv);
+      cout << "MLS ghost nível grosso " << endl;
+      ghost = search(ip-1, jp-1, lvb);
+      if (ghost != NULL) {
+        lvg = neighbours(ghost);
+        lvg->insert (lvg->begin(), ghost);
+        lvgsize = lvg->size();
+        cout << "# vizinhas - mls" << " " << lvgsize << endl;
+        if(lvgsize < 6){
+          caux = search(ip, jp, lvb);
+          if (caux != NULL) {
+            lvg->insert (lvg->begin(), caux);
+            lvgsize = lvg->size();
+            cout << "# vizinhas - mls" << " " << lvgsize << endl;
+          }
+        }
+        for (list <cell *>::iterator ite = lvg->begin(); ite != lvg->end(); ite++) {
+          idv = (*ite)->get_cell_index();
+          cout << "MLS: " << idv << endl;
+        }
+        lvg->clear();
+      }
+    }
+    else{
+      xp = xd + dx;
+      yp = yd;
+      dxv = fabs(xe - xb)/(nxb*pow(2,lvb));
+      dyv = fabs(ye - yb)/(nyb*pow(2,lvb));
+      ip = floor((xp - xb)/dxv);
+      jp = floor((yp - yb)/dyv);
+      cout << "MLS nível fino " << endl;
+      ghost = search(ip, jp, lvb);
+      if (ghost != NULL) {
+        lvg = neighbours(ghost);
+        lvg->insert (lvg->begin(), ghost);
+        cout << "# vizinhas - mls " << lvg->size() << endl;
+        if(lvg->size() < 6){
+          xp = xd - dx;
+          yp = yd;
+          dxv = fabs(xe - xb)/(nxb*pow(2,level));
+          dyv = fabs(ye - yb)/(nyb*pow(2,level));
+          ip = floor((xp - xb)/dxv);
+          jp = floor((yp - yb)/dyv);
+          caux = search(ip, jp, level);
+          if (caux != NULL) {
+            lvg->insert (lvg->begin(), caux);
+            cout << "# vizinhas - mls " << lvg->size() << endl;
+            if(lvg->size() < 6){
+              xp = xd - dx;
+              yp = yd - dy;
+              dxv = fabs(xe - xb)/(nxb*pow(2,level));
+              dyv = fabs(ye - yb)/(nyb*pow(2,level));
+              ip = floor((xp - xb)/dxv);
+              jp = floor((yp - yb)/dyv);
+              caux = search(ip, jp, level);
+              if (caux != NULL) {
+                lvg->insert (lvg->begin(), caux);
+                printf("# vizinhas - mls %ld\n", lvg->size());
+              }
+            }
+          }
+        }
+        for (list <cell *>::iterator ite = lvg->begin(); ite != lvg->end(); ite++) {
+          idv = (*ite)->get_cell_index();
+          cout << "MLS: " << idv << endl;
+        }
+        lvg->clear();
+      }
+    } */
+  }
+  else{
+    //"Condição de Contorno Dirichlet " << dir << endl;
+    if(dir == 0){
+      aux = (2.0*ae) * (PetscScalar)(sol_u(xe, yd, 0));
+      auxp = ae; //ae
+    }
+    else if(dir == 1){
+      aux = (2.0*as) * (PetscScalar)(sol_u(xd, yb, 0));
+      auxp = as; // as
+    }
+    else if(dir == 2){
+      aux = (2.0*aw) * (PetscScalar)(sol_u(xb, yd, 0));
+      auxp = aw; //aw
+    }
+    else if(dir == 3){
+      aux = (2.0*an) * (PetscScalar)(sol_u(xd, ye, 0));
+      auxp = an; //an
+    }
+    else
+      cout << "Error: no direction boundary conditions!" << endl;
+    VecSetValues(rhs, 1, &iglobal, &aux, ADD_VALUES);
+    MatSetValues(A, 1, &iglobal, 1, &iglobal, &auxp, ADD_VALUES);
+  }
+
 }
 
 /* Finite Difference Neighbours */

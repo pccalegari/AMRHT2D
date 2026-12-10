@@ -14,6 +14,14 @@
 
 using namespace std;
 
+double media_g(double x, double y){
+  return (x + y)/2.0;
+}
+
+double media_h(double x, double y){
+  return 2.0*x*y/(x + y);
+}
+
 double sol_u(double x, double y, double t) {
   //return (sin(2.0 * PI * x) * sin(2.0 * PI * y));
   return exp(0.5*x)*exp(0.5*y);
@@ -23,78 +31,12 @@ double f_rhs(double x, double y) {
   //return (8.0 * PI * PI * sin(2.0 * PI * x) * sin(2.0 * PI * y));
   return -0.5*exp(0.5*x)*exp(0.5*y);
 }
-/*
-PetscErrorCode ExportToVTK(DM da, Vec u, const char *filename)
-{
-    PetscViewer viewer;
-    PetscErrorCode ierr;
 
-    // 1. Vincula o DMDA ao vetor
-    ierr = VecSetDM(u, da); CHKERRQ(ierr);
-
-    // 2. Cria o viewer PETSc
-    ierr = PetscViewerCreate(PETSC_COMM_WORLD, &viewer); CHKERRQ(ierr);
-
-    // 3. Define o tipo para VTK (compatível com o VisIt)
-    ierr = PetscViewerSetType(viewer, PETSCVIEWERVTK); CHKERRQ(ierr);
-    ierr = PetscViewerFileSetMode(viewer, FILE_MODE_WRITE); CHKERRQ(ierr);
-    ierr = PetscViewerFileSetName(viewer, filename); CHKERRQ(ierr);
-
-    // 4. Grava os dados da solução
-    ierr = VecView(u, viewer); CHKERRQ(ierr);
-
-    // 5. Libera a memória do viewer
-    ierr = PetscViewerDestroy(&viewer); CHKERRQ(ierr);
-
-    return 0;
+double c_alpha(double x, double y){
+  return 1.0;
 }
 
-PetscErrorCode ExportMeshToVTK(Vec u, int nx, int ny, double lx, double ly, const char *filename)
-{
-    PetscErrorCode ierr;
-    const PetscScalar *u_array;
-
-    // 1. Obtém ponteiro de leitura para o vetor PETSc
-    ierr = VecGetArrayRead(u, &u_array); CHKERRQ(ierr);
-
-    // 2. Abre o arquivo ASCII para escrita
-    FILE *f = fopen(filename, "w");
-    if (!f) SETERRQ(PETSC_COMM_SELF, PETSC_ERR_FILE_OPEN, "Não foi possível abrir o arquivo VTK.");
-
-    // Cabeçalho padrão do VTK
-    fprintf(f, "# vtk DataFile Version 3.0\n");
-    fprintf(f, "Solucao Laplace sem DMDA PETSc\n");
-    fprintf(f, "ASCII\n");
-    fprintf(f, "DATASET STRUCTURED_GRID\n");
-    fprintf(f, "DIMENSIONS %d %d 1\n", nx, ny);
-
-    // 3. Escreve as coordenadas dos pontos (x, y, z)
-    fprintf(f, "POINTS %d double\n", nx * ny);
-    double dx = lx / (nx - 1);
-    double dy = ly / (ny - 1);
-    for (int j = 0; j < ny; j++) {
-        for (int i = 0; i < nx; i++) {
-            fprintf(f, "%f %f 0.0\n", i * dx, j * dy);
-        }
-    }
-
-    // 4. Escreve os dados do vetor PETSc associados a cada ponto
-    fprintf(f, "\nPOINT_DATA %d\n", nx * ny);
-    fprintf(f, "SCALARS solucao double 1\n");
-    fprintf(f, "LOOKUP_TABLE default\n");
-    for (int i = 0; i < nx * ny; i++) {
-        fprintf(f, "%f\n", (double)PetscRealPart(u_array[i]));
-    }
-
-    fclose(f);
-
-    // 5. Libera o ponteiro do vetor PETSc
-    ierr = VecRestoreArrayRead(u, &u_array); CHKERRQ(ierr);
-
-    return 0;
-}
-*/
-static char help[] = "Solve a Poisson 2D in uniform mesh!";
+static char help[] = "Solve a Poisson 2D in uniform mesh with variable coeficient!";
 
 int main (int argc, char **args){
 
@@ -118,8 +60,8 @@ int main (int argc, char **args){
   list <cell *>::iterator it, kt;
   
   KSP ksp;
-  PetscReal norm, aux, auxp;
-  Vec uexa, rhs, r, u;
+  PetscReal norm, aux, auxp, ae, aw, an, as;
+  Vec uexa, rhs, r, u, alpha;
   Mat A;
   PetscInt i, j, iglobal, N;
   PC pc;
@@ -152,14 +94,14 @@ int main (int argc, char **args){
   ncell = M->counting_mesh_cell();
   //ncell = M->counting_mesh_cell_inverse();
   N = ncell;
-  printf("%d\n", ncell);
+  printf("number of cell %d\n", ncell);
   //M->print_mesh();
   //int ncellv = M->neighbours_all_cell();
 
   M->create_unstructured_mesh(&sol_u, 0);
   //M->get_hash_table()->print_information();
 
-  cout << "Teste com matriz - PETSc - Malha uniforme" << endl;
+  cout << "Teste com matriz - PETSc - Malha uniforme - Poisson with variable coeficient" << endl;
 
   PetscFunctionBeginUser;
   PetscCall(PetscInitialize(&argc, &args, (char *)0, help));
@@ -176,6 +118,9 @@ int main (int argc, char **args){
   PetscCall(VecDuplicate(u, &rhs));
   PetscCall(PetscObjectSetName((PetscObject)rhs, "Right hand side"));
   PetscCall(VecDuplicate(rhs, &uexa));
+  PetscCall(PetscObjectSetName((PetscObject)uexa, "Exact solution"));
+  PetscCall(VecDuplicate(u, &alpha));
+  PetscCall(PetscObjectSetName((PetscObject)alpha, "coeficient"));
 
    /* Create Matrix */
   PetscCall(MatCreate(PETSC_COMM_SELF, &A));
@@ -205,47 +150,52 @@ int main (int argc, char **args){
       aux = (PetscScalar)(sol_u(xd, yd, 0));
       VecSetValues(uexa, 1, &iglobal, &aux, INSERT_VALUES);
       // Lado direito
-      aux = dx*dy * (PetscScalar)(f_rhs(xd, yd));
+      aux = (PetscScalar)(f_rhs(xd, yd));
       VecSetValues(rhs, 1, &iglobal, &aux, INSERT_VALUES);
+      // Coeficient
+      aux = (PetscScalar)(c_alpha(xd, yd));
+      VecSetValues(alpha, 1, &iglobal, &aux, INSERT_VALUES);
 
       ppc = M->search(i, j, level);
       cout << i << " " << j << " " << iglobal << endl;
 
       if (ppc != NULL) {
         lv = M->neighbours(ppc);
-        auxp = 4.0;
+        for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
+          idv = (*ite)->get_cell_index(); // sentido anti-horário
+          idx.push_back(idv);
+          wp.push_back(-1.0/(dx*dy));
+          printf("%d ", idv);
+          printf("\n");
+        }
+
+        auxp = 4.0/(dx*dy);
         idx.push_back(iglobal);
 
         // Condição de Contorno Dirichlet - variável no centro
         if(i == 0){
-           aux = 2.0 * (PetscScalar)(sol_u(xbegin, yd, 0));
+           aux = 2.0 * (PetscScalar)(sol_u(xbegin, yd, 0)/(dx*dy));
            VecSetValues(rhs, 1, &iglobal, &aux, ADD_VALUES);
-           auxp = auxp + 1.0;
+           auxp = auxp + 1.0/(dx*dy);
         }
         if(i == nxb * pow(2, kl)-1){
-          aux = 2.0 * (PetscScalar)(sol_u(xend, yd, 0));
+          aux = 2.0 * (PetscScalar)(sol_u(xend, yd, 0)/(dx*dy));
           VecSetValues(rhs, 1, &iglobal, &aux, ADD_VALUES);
-          auxp = auxp + 1.0;
+          auxp = auxp + 1.0/(dx*dy);
         }
         if(j == 0){
-          aux = 2.0 * (PetscScalar)(sol_u(xd, ybegin, 0));
+          aux = 2.0 * (PetscScalar)(sol_u(xd, ybegin, 0)/(dx*dy));
           VecSetValues(rhs, 1, &iglobal, &aux, ADD_VALUES);
-          auxp = auxp + 1.0;
+          auxp = auxp + 1.0/(dx*dy);
         }
         if(j == nyb * pow(2, kl) - 1){
-          aux = 2.0 * (PetscScalar)(sol_u(xd, yend, 0));
+          aux = 2.0 * (PetscScalar)(sol_u(xd, yend, 0)/(dx*dy));
           VecSetValues(rhs, 1, &iglobal, &aux, ADD_VALUES);
-          auxp = auxp + 1.0;
+          auxp = auxp + 1.0/(dx*dy);
         }
 
         wp.push_back(auxp);
-        for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
-          idv = (*ite)->get_cell_index();
-          idx.push_back(idv);
-          wp.push_back(-1.0);
-          printf("%d ", idv);
-          printf("\n");
-        }
+
         //std::cout << "Tamanho: " << idx.size() << " " << wp.size() << "\n";
 
         //std::cout << "Vazio?: " << lv->size() << "\n";
@@ -319,6 +269,7 @@ int main (int argc, char **args){
    PetscCall(MatDestroy(&A));
    PetscCall(VecDestroy(&u));
    PetscCall(VecDestroy(&uexa));
+   PetscCall(VecDestroy(&alpha));
    PetscFunctionReturn(PETSC_SUCCESS);
    PetscCall(PetscFinalize());
 

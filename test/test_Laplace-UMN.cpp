@@ -98,8 +98,8 @@ static char help[] = "Solve a Poisson 2D in uniform mesh!";
 
 int main (int argc, char **args){
 
-  int number_of_levels = 1, nxb = 4, nyb;
-  int ncell, idv, level;
+  int number_of_levels = 2, nxb = 2, nyb;
+  int ncell, idv, level, dir;
   dominio *D;
   cell c;
   cell * ppc;
@@ -253,15 +253,41 @@ int main (int argc, char **args){
         }
         */
         // dir: 0, Right; 1, Down; 2, Left; 3, Up
-        for (int dir = 0; dir < 4; dir++){
-          lv = M->neighbours_direction(ppc, dir);
-          for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
+        dir = 0;
+        lv = M->neighbours_direction(ppc, dir);
+        for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
             idv = (*ite)->get_cell_index();
             idx.push_back(idv);
             wp.push_back(-1.0/dx2);
             printf("%d: %d ", dir, idv);
             printf("\n");
-          }
+        }
+        dir = 1;
+        lv = M->neighbours_direction(ppc, dir);
+        for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
+            idv = (*ite)->get_cell_index();
+            idx.push_back(idv);
+            wp.push_back(-1.0/dy2);
+            printf("%d: %d ", dir, idv);
+            printf("\n");
+        }
+        dir = 2;
+        lv = M->neighbours_direction(ppc, dir);
+        for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
+            idv = (*ite)->get_cell_index();
+            idx.push_back(idv);
+            wp.push_back(-1.0/dx2);
+            printf("%d: %d ", dir, idv);
+            printf("\n");
+        }
+        dir = 3;
+        lv = M->neighbours_direction(ppc, dir);
+        for (list <cell *>::iterator ite = lv->begin(); ite != lv->end(); ite++) {
+            idv = (*ite)->get_cell_index();
+            idx.push_back(idv);
+            wp.push_back(-1.0/dy2);
+            printf("%d: %d ", dir, idv);
+            printf("\n");
         }
 
         //std::cout << "Tamanho: " << idx.size() << " " << wp.size() << "\n";

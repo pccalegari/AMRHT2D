@@ -6,6 +6,8 @@
 #include "double_hash_table.h"
 #include "dominio.h"
 #include "particle.h"
+#include "test_functions.h"
+#include <petscmat.h>
 
 using namespace std;
 
@@ -22,6 +24,9 @@ class mesh {
   mesh();
   //mesh(dominio * D, int n_levels, int nx, int ny, vector <int> * max_dimension_by_level);
   mesh(dominio * D, int n_levels, int nx, int ny);
+  int get_mesh_nxb();
+  int get_mesh_nyb();
+  int get_mesh_number_of_levels();
   void insert(cell *);
   list <cell *>::iterator remove(cell *);
   cell * search (int, int, int);
@@ -48,6 +53,7 @@ class mesh {
   void insert_neighbour(cell * c, list <cell *> * nb);
   
   list <cell *> * neighbours_direction (cell * c, int dir);
+  void neighbour_dir_wp(Mat A, Vec rhs, cell * ppc, int dir);
   list <cell *> * neighbours (cell * c);
   list <cell *> * neighbours_fd (cell * c);
   
